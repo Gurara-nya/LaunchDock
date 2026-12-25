@@ -1,0 +1,9 @@
+.build/
+dist/
+.DS_Store
+Backups/
+Archive/
+References/
+*.dSYM/
+*.clip
+*.idx
