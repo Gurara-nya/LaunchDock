@@ -68,6 +68,24 @@ import CryptoKit
         model.pinFolders([folder])
         check(Launcher(prefs:prefs,history:clips).folders.count==1,"pin persists")
         check(model.apps.contains{$0.name=="Calculator"} && model.apps.contains{$0.name=="Finder"} && model.apps.contains{$0.name=="Safari"},"system application names, including Safari")
+        // Verify recently installed ordering and system-app exclusion
+        let tBase = Date(timeIntervalSince1970: 1_800_000_000)
+        let syntheticApps: [AppEntry] = [
+            AppEntry(url: URL(fileURLWithPath: "/System/Applications/Notes.app"), name: "Notes", searchNames: ["notes"], resolvedPath: "/System/Applications/Notes.app", installedAt: tBase.addingTimeInterval(999), isUserInstalled: false),
+            AppEntry(url: URL(fileURLWithPath: "/Applications/Alpha.app"), name: "Alpha", searchNames: ["alpha"], resolvedPath: "/Applications/Alpha.app", installedAt: tBase.addingTimeInterval(10), isUserInstalled: true),
+            AppEntry(url: URL(fileURLWithPath: "/Applications/Beta.app"), name: "Beta", searchNames: ["beta"], resolvedPath: "/Applications/Beta.app", installedAt: tBase.addingTimeInterval(50), isUserInstalled: true),
+            AppEntry(url: URL(fileURLWithPath: "/Applications/Gamma.app"), name: "Gamma", searchNames: ["gamma"], resolvedPath: "/Applications/Gamma.app", installedAt: tBase.addingTimeInterval(30), isUserInstalled: true),
+            AppEntry(url: URL(fileURLWithPath: "/Applications/Delta.app"), name: "Delta", searchNames: ["delta"], resolvedPath: "/Applications/Delta.app", installedAt: tBase.addingTimeInterval(60), isUserInstalled: true),
+            AppEntry(url: URL(fileURLWithPath: "/Applications/Epsilon.app"), name: "Epsilon", searchNames: ["epsilon"], resolvedPath: "/Applications/Epsilon.app", installedAt: tBase.addingTimeInterval(40), isUserInstalled: true),
+            AppEntry(url: URL(fileURLWithPath: "/Applications/Zeta.app"), name: "Zeta", searchNames: ["zeta"], resolvedPath: "/Applications/Zeta.app", installedAt: tBase.addingTimeInterval(20), isUserInstalled: true),
+        ]
+        let recent = AppCatalog.recentlyInstalled(syntheticApps, limit: 5)
+        check(recent.map(\.name) == ["Delta", "Beta", "Epsilon", "Gamma", "Zeta"], "recently installed ranks user apps newest-first and excludes system apps")
+        let hadRecent = !model.recentApps.isEmpty
+        model.showRecentApps = false
+        check(model.recentApps.isEmpty, "toggling showRecentApps hides recently installed section")
+        model.showRecentApps = true
+        check(model.recentApps.isEmpty == !hadRecent, "re-enabling showRecentApps restores recently installed section")
         for (id,terms) in [("WeChat",["wx","微信","weixin","WX"]),("Calculator",["jsq","Calculator"]),("Notes",["bwl"]),("Finder",["访达"]),("Safari",["Safari"])] {
             guard model.apps.contains(where:{$0.name==id}) else {continue}
             for term in terms {
@@ -133,6 +151,44 @@ import CryptoKit
         check(try again.read(now:Date()).isEmpty && clips.entries.isEmpty,"clear without restoring")
         check(board.string(forType:.string)=="watch automatically","clearing history leaves system pasteboard alone")
         check(!fm.fileExists(atPath:tmp.appendingPathComponent("names-v2.idx").path),"no index file")
+
+        // Verify SystemGestureGuard save / suppress / restore round-trip on isolated domains
+        let sgSuite = "LaunchDock-Test-SG-" + UUID().uuidString
+        let dockSuite = "LaunchDock-Test-Dock-" + UUID().uuidString
+        let tpSuite = "LaunchDock-Test-TP-" + UUID().uuidString
+        let btSuite = "LaunchDock-Test-BT-" + UUID().uuidString
+        defer {
+            for d in [sgSuite, dockSuite, tpSuite, btSuite] {
+                UserDefaults(suiteName: d)?.removePersistentDomain(forName: d)
+            }
+        }
+        CFPreferencesSetValue("TrackpadFourFingerPinchGesture" as CFString, NSNumber(value: 2), tpSuite as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        CFPreferencesSynchronize(tpSuite as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+
+        let guardObj = SystemGestureGuard(
+            prefs: prefs,
+            systemGesturesDomain: sgSuite,
+            dockDomain: dockSuite,
+            trackpadDomain: tpSuite,
+            btTrackpadDomain: btSuite,
+            postSystemNotifications: false
+        )
+        guardObj.setSuppressSystemAppsPinch(true)
+        let sgApps = CFPreferencesCopyAppValue("showApplications" as CFString, sgSuite as CFString) as? Bool
+        let dockLaunch = CFPreferencesCopyAppValue("showLaunchpadGestureEnabled" as CFString, dockSuite as CFString) as? Bool
+        let tpFour = (CFPreferencesCopyAppValue("TrackpadFourFingerPinchGesture" as CFString, tpSuite as CFString) as? NSNumber)?.intValue
+        check(sgApps == false && dockLaunch == false && tpFour == 0, "system Apps pinch suppressed across touch and trackpad domains")
+
+        guardObj.setPanelVisible(true)
+        let sgDeskOpen = CFPreferencesCopyAppValue("showDesktop" as CFString, sgSuite as CFString) as? Bool
+        check(sgDeskOpen == false, "system Show Desktop suppressed while panel is visible")
+
+        guardObj.restoreAll()
+        let sgAppsRestored = CFPreferencesCopyAppValue("showApplications" as CFString, sgSuite as CFString)
+        let sgDeskRestored = CFPreferencesCopyAppValue("showDesktop" as CFString, sgSuite as CFString)
+        let tpFourRestored = (CFPreferencesCopyAppValue("TrackpadFourFingerPinchGesture" as CFString, tpSuite as CFString) as? NSNumber)?.intValue
+        check(sgAppsRestored == nil && sgDeskRestored == nil && tpFourRestored == 2, "system gesture preferences cleanly restored on exit")
+
         print("PASS \(n) product checks")
     }
 }

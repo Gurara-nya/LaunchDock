@@ -10,7 +10,7 @@ if nm "$binary" | grep -E '(FSEventStream|DirectoryScanner|SearchEngine|NSOpenPa
     echo "FAIL: bundle includes the file crawler or filesystem watcher"
     exit 1
 fi
-test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "2.2.1"
+test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "2.3.0"
 test -s "$app/Contents/Resources/LaunchDock.icns"
 test ! -f "$app/Contents/Resources/MacEverything-LICENSE.txt"
 if otool -L "$binary" | tail -n+2 | grep -Ev '^[[:space:]]+/(usr/lib/|System/Library/)'; then

@@ -54,6 +54,11 @@ struct PanelChecks {
             shell.show()
             await step()
             check(!model.apps.isEmpty && shell.panel.isVisible, "grid on launch")
+            check(shell.panel.frame.width >= shell.cardFrameInWindow.width + WindowHost.bleed * 2 - 1 &&
+                  shell.panel.frame.height >= shell.cardFrameInWindow.height + WindowHost.bleed * 2 - 1,
+                  "window provides transparent bleed margin so pinch fly-in never clips")
+            check(shell.panel.contentView?.hitTest(NSPoint(x: 4, y: 4)) == nil,
+                  "transparent bleed margin stays click-through")
             let original = model.pins
             if let p = original.first {
                 model.togglePin(p)
@@ -130,12 +135,54 @@ struct PanelChecks {
             }
             shell.show()
             await step(320)
-            check(shell.panel.isVisible && shell.panel.alphaValue>0.99,"reopening interrupts the close animation")
+            check(shell.panel.isVisible && shell.visualOpacity > 0.99 && shell.panel.alphaValue == 1, "reopening interrupts the close animation on GPU layer")
+            // Verify direct-touch 1-finger vertical scroll & horizontal swipe inside the panel.
+            @MainActor func mouse(_ type: NSEvent.EventType, at point: NSPoint, time: TimeInterval) {
+                if let ev = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: time,
+                                               windowNumber: shell.panel.windowNumber, context: nil,
+                                               eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) {
+                    shell.panel.sendEvent(ev)
+                }
+            }
+            @MainActor func firstScrollView(_ view: NSView?) -> NSScrollView? {
+                guard let view else { return nil }
+                if let sv = view as? NSScrollView { return sv }
+                for sub in view.subviews {
+                    if let found = firstScrollView(sub) { return found }
+                }
+                return nil
+            }
+            let mid = NSPoint(x: shell.panel.frame.width * 0.5, y: shell.panel.frame.height * 0.5)
+            let t0 = ProcessInfo.processInfo.systemUptime
+            if let sv = firstScrollView(shell.panel.contentView),
+               let doc = sv.documentView, doc.frame.height > sv.contentView.bounds.height + 20 {
+                let startY = sv.contentView.bounds.origin.y
+                mouse(.leftMouseDown, at: mid, time: t0)
+                mouse(.leftMouseDragged, at: NSPoint(x: mid.x, y: mid.y + 18), time: t0 + 0.02)
+                mouse(.leftMouseDragged, at: NSPoint(x: mid.x, y: mid.y + 84), time: t0 + 0.05)
+                mouse(.leftMouseUp, at: NSPoint(x: mid.x, y: mid.y + 84), time: t0 + 0.06)
+                await step(120)
+                check(sv.contentView.bounds.origin.y != startY && shell.panel.isVisible, "1-finger touch drag scrolls app grid without triggering launch")
+            }
+            let t1 = ProcessInfo.processInfo.systemUptime
+            mouse(.leftMouseDown, at: mid, time: t1)
+            mouse(.leftMouseDragged, at: NSPoint(x: mid.x - 24, y: mid.y), time: t1 + 0.02)
+            mouse(.leftMouseDragged, at: NSPoint(x: mid.x - 90, y: mid.y), time: t1 + 0.05)
+            mouse(.leftMouseUp, at: NSPoint(x: mid.x - 90, y: mid.y), time: t1 + 0.06)
+            await step(120)
+            check(model.historyOnly, "1-finger horizontal swipe left opens clipboard history")
+            let t2 = ProcessInfo.processInfo.systemUptime
+            mouse(.leftMouseDown, at: mid, time: t2)
+            mouse(.leftMouseDragged, at: NSPoint(x: mid.x + 24, y: mid.y), time: t2 + 0.02)
+            mouse(.leftMouseDragged, at: NSPoint(x: mid.x + 90, y: mid.y), time: t2 + 0.05)
+            mouse(.leftMouseUp, at: NSPoint(x: mid.x + 90, y: mid.y), time: t2 + 0.06)
+            await step(120)
+            check(!model.historyOnly, "1-finger horizontal swipe right returns to app grid")
             shell.hide()
             await step(310)
             check(!shell.panel.isVisible,"close completes")
             shell.trackPinch(.progress(open:true, fraction:0.38))
-            check(shell.panel.isVisible && shell.panel.alphaValue<0.95, "four-finger opening follows touch progress")
+            check(shell.panel.isVisible && shell.visualOpacity < 0.95 && shell.panel.alphaValue == 1, "four-finger opening follows touch progress via GPU layer")
             shell.trackPinch(.ended(open:true, commit:false))
             await step()
             check(!shell.panel.isVisible,"partial pinch cancels")
@@ -146,7 +193,7 @@ struct PanelChecks {
             shell.trackPinch(.progress(open:false,fraction:0.35))
             shell.trackPinch(.ended(open:false,commit:false))
             await step()
-            check(shell.panel.isVisible && shell.panel.alphaValue>0.99,"spread cancellation restores panel")
+            check(shell.panel.isVisible && shell.visualOpacity > 0.99,"spread cancellation restores panel")
             shell.trackPinch(.progress(open:false,fraction:0.9))
             shell.trackPinch(.ended(open:false,commit:true))
             await step()

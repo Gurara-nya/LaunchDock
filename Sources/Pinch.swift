@@ -42,7 +42,7 @@ struct PinchTracker {
         previousTime=time
         if rejected {return nil}
         guard let first=start else {
-            guard (0.035...0.60).contains(radius) else {rejected=true;return previous}
+            guard (0.035...0.85).contains(radius) else {rejected=true;return previous}
             start=(radius,x,y)
             return previous
         }
